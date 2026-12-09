@@ -1,0 +1,12 @@
+.env
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+*.egg-info/
+dist/
+build/
+.s2q_cache.json
+reports/
+*.csv
+!tests/fixtures/*.csv

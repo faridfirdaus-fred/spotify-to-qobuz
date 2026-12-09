@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "spotify-to-qobuz"
+version = "0.1.0"
+description = "Migrate Spotify Liked Songs (Exportify CSV) to a Qobuz playlist with ISRC + Hi-Res matching."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = []
+
+[project.scripts]
+spotify-to-qobuz = "spotify_to_qobuz.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
