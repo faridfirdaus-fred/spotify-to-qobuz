@@ -1,61 +1,91 @@
-# Spotify Liked Songs → Qobuz Playlist
+# spotify-to-qobuz
 
-CLI Python ringan (**zero external dependencies**, 100% lokal) untuk memindahkan **Spotify Liked Songs** (hasil export CSV dari [Exportify](https://exportify.net)) ke **Qobuz Playlist** dengan urutan terjaga.
+A lightweight, **zero-dependency** Python CLI to migrate **Spotify Liked Songs** (via [Exportify](https://exportify.net) CSV) to a **Qobuz Playlist** (and optionally Qobuz Favorites) with **ISRC exact matching**, **Hi-Res audio prioritization**, and **resumable checkpointing**.
 
-## Fitur Utama
-- **Tanpa Spotify Developer App:** Cukup export CSV dari Exportify (tetap jalan walau akun Spotify sudah Free).
-- **2-Tier Matching Akurat:**
-  1. **Exact ISRC Match:** Mencocokkan kode ISRC secara eksak (~100% akurat) dan otomatis **memilih versi Hi-Res** (24-bit/192kHz > 24-bit/96kHz > 16-bit/44.1kHz) yang `streamable`.
-  2. **Scored Fuzzy Fallback:** Jika ISRC berbeda antar-region/label, mencocokkan berdasarkan judul + artis + durasi (±3 detik) + penalti otomatis agar tidak tertukar antara versi studio vs *live/remix/karaoke*.
-- **Checkpoint & Resume Otomatis:** Progress disimpan ke `.s2q_cache.json`. Jika dihentikan dengan `Ctrl+C` di tengah jalan, jalankan ulang perintah yang sama untuk melanjutkan tanpa mengulang search dari awal.
-- **Dry-Run & Laporan CSV:** Menghasilkan `reports/migration_report.csv` dan `reports/unmatched.csv` untuk mengecek lagu yang tidak ditemukan atau berstatus `needs_review`.
+![Terminal Migration Demo](assets/terminal-demo.png)
+
+## Why This Exists
+- **No Spotify Developer App required:** Works directly from an Exportify CSV export (which includes ISRC codes), avoiding Spotify's developer app & Premium restrictions.
+- **100% local & privacy-first:** Runs entirely on your machine with Python's standard library—no third-party transfer servers, no external dependencies to install.
+- **Built for large libraries (1,000+ tracks):** Supports rate-limiting, retry/backoff, atomic JSON checkpointing for safe `Ctrl+C` resume, and audit CSV reports.
+
+## Key Features
+- **2-Tier Track Matching Engine:**
+  1. **Tier 1 — Exact ISRC Match:** Matches tracks by International Standard Recording Code and automatically selects the highest-quality **streamable** release (e.g., `Hi-Res 24-bit/192kHz` > `24-bit/96kHz` > `16-bit/44.1kHz`).
+  2. **Tier 2 — Scored Fuzzy Fallback:** When ISRCs differ across regions/labels, scores candidates using normalized title, artist, album, and duration tolerance (±3s), with automatic penalties to avoid studio vs. *live/remix/karaoke* mismatches.
+- **Order Preservation:** Preserves your exact Spotify Liked Songs order (or use `--reverse` for oldest-first).
+- **Resumable Checkpointing:** Saves progress incrementally to `.s2q_cache.json` using atomic writes. Stop anytime with `Ctrl+C` and re-run to resume.
+- **Dry-Run & Audit Reports:** Generates `reports/migration_report.csv` (all tracks, scores, Qobuz URLs, audio quality) and `reports/unmatched.csv` (`not_found` + `needs_review` tracks for quick manual review).
+- **Flexible Targets:** Create a new playlist, append to an existing `--playlist-id` (auto-deduplicated), and optionally mirror to Qobuz Favorites (`--also-favorite`).
 
 ---
 
-## Cara Pakai
+## Quick Start
 
-### 1. Export Liked Songs dari Spotify
-1. Buka **[https://exportify.net](https://exportify.net)** dan login dengan akun Spotify kamu.
-2. Klik **Export** di baris **Liked Songs**.
-3. Simpan file CSV-nya (misalnya `liked_songs.csv`) ke dalam folder proyek ini.
+### 1. Export Spotify Liked Songs
+1. Open **[https://exportify.net](https://exportify.net)** and sign in with Spotify (read-only).
+2. Click **Export** next to **Liked Songs** and save the CSV (e.g., `Liked_Songs.csv`) in the project directory.
 
-### 2. Ambil Token Qobuz dari Browser
-1. Buka **[https://play.qobuz.com](https://play.qobuz.com)** dan login ke akun Qobuz kamu.
-2. Buka **DevTools** (`F12` atau `Ctrl+Shift+I`) → tab **Network** → filter `api.json`.
-3. Klik sembarang menu di Qobuz (mis. Favorites/Playlists) lalu klik salah satu request ke `www.qobuz.com/api.json/0.2/...`.
-4. Di bagian **Request Headers**, salin nilai:
+### 2. Configure Qobuz Session Credentials
+1. Log in to **[https://play.qobuz.com](https://play.qobuz.com)** in your browser.
+2. Open **DevTools** (`F12`) → **Network** tab → filter by `api.json`.
+3. Click any section (e.g., Favorites/Playlists), select a request to `www.qobuz.com/api.json/0.2/...`, and copy from **Request Headers**:
    - `X-User-Auth-Token`
-   - `X-App-Id` *(opsional — jika kosong, skrip akan mencoba auto-detect dari `play.qobuz.com`)*
-5. Buat file `.env` dari `.env.example`:
+   - `X-App-Id` *(optional — auto-detected from `play.qobuz.com` if omitted)*
+4. Create `.env` from `.env.example`:
    ```bash
    cp .env.example .env
    ```
-   Lalu isi `QOBUZ_USER_AUTH_TOKEN` (dan `QOBUZ_APP_ID`).
+   ```env
+   QOBUZ_USER_AUTH_TOKEN=your_token_here
+   QOBUZ_APP_ID=your_app_id_here
+   ```
 
-### 3. Uji Coba dengan Dry-Run (Disarankan)
-Jalankan dari folder `spotify-to-qobuz` (tidak perlu `pip install` karena pure Python stdlib):
-
+### 3. Dry-Run Test (Recommended)
+Test on the first 10 tracks without modifying your Qobuz account:
 ```bash
-# Coba 20 lagu pertama tanpa mengubah akun Qobuz
-PYTHONPATH=src python3 -m spotify_to_qobuz liked_songs.csv --limit 20 --dry-run
+PYTHONPATH=src python3 -m spotify_to_qobuz Liked_Songs.csv --limit 10 --dry-run
 ```
 
-### 4. Jalankan Migrasi Penuh ke Qobuz Playlist
+### 4. Run Full Migration
+Migrate all tracks into a Qobuz playlist (and optionally Favorites):
 ```bash
-PYTHONPATH=src python3 -m spotify_to_qobuz liked_songs.csv --playlist-name "Spotify Liked Songs"
-```
+# Playlist only
+PYTHONPATH=src python3 -m spotify_to_qobuz Liked_Songs.csv --playlist-name "Spotify Liked Songs"
 
-### Opsi Berguna Lainnya
-- `--playlist-id 12345678` — Tambahkan ke playlist Qobuz yang sudah ada (otomatis skip lagu yang sudah ada di playlist tersebut).
-- `--reverse` — Balik urutan lagu menjadi *oldest-first*.
-- `--skip-review` — Hanya masukkan lagu dengan confidence tinggi (`matched_isrc` & `matched_fuzzy`), lewati `needs_review`.
-- `--also-favorite` — Selain masuk playlist, tambahkan juga semua lagu yang cocok ke **Qobuz Favorites**.
-- `--delay 0.35` — Perlambat jeda antar request API (default `0.25` detik).
-- `--no-cache` — Abaikan `.s2q_cache.json` dan cari ulang semua lagu.
+# Playlist + Qobuz Favorites
+PYTHONPATH=src python3 -m spotify_to_qobuz Liked_Songs.csv --playlist-name "Spotify Liked Songs" --also-favorite
+```
 
 ---
 
-## Menjalankan Unit Test
+## CLI Options
+
+| Flag | Description |
+| --- | --- |
+| `--playlist-name NAME` | Name of the new Qobuz playlist (default: `"Spotify Liked Songs"`) |
+| `--playlist-id ID` | Append to an existing Qobuz playlist ID (skips duplicates) |
+| `--also-favorite` | Also add matched tracks to Qobuz Favorites |
+| `--public` | Make the created playlist public (default: private) |
+| `--reverse` | Reverse track order (oldest-first) |
+| `--dry-run` | Match tracks and write CSV reports without modifying Qobuz |
+| `--skip-review` | Exclude borderline `needs_review` fuzzy matches from the playlist |
+| `--min-score FLOAT` | Minimum fuzzy match score `0.0–1.0` (default: `0.78`) |
+| `--delay FLOAT` | Delay in seconds between Qobuz API requests (default: `0.25`) |
+| `--limit N` | Process only the first `N` tracks |
+| `--no-cache` | Ignore `.s2q_cache.json` and re-search all tracks |
+
+---
+
+## Running Tests
 ```bash
 PYTHONPATH=src python3 -m unittest discover -s tests -v
 ```
+
+---
+
+## Disclaimer
+This is a personal and educational utility built for migrating your own music library. It is **not affiliated with, endorsed by, or sponsored by Spotify or Qobuz**.
+
+## License
+[MIT](LICENSE)
