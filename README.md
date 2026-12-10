@@ -41,20 +41,22 @@ A lightweight, **zero-dependency** Python CLI to migrate **Spotify Liked Songs**
    QOBUZ_APP_ID=your_app_id_here
    ```
 
-### 3. Dry-Run Test (Recommended)
-Test on the first 10 tracks without modifying your Qobuz account:
+### 3. Run Migration (Interactive — Easiest)
+Simply run `./migrate` with no arguments to pick a `.csv` file in the current directory interactively (auto-detects playlist name from the filename):
 ```bash
-PYTHONPATH=src python3 -m spotify_to_qobuz Liked_Songs.csv --limit 10 --dry-run
+./migrate
 ```
 
-### 4. Run Full Migration
-Migrate all tracks into a Qobuz playlist (and optionally Favorites):
+### 4. Or Run Directly from CLI
 ```bash
-# Playlist only
-PYTHONPATH=src python3 -m spotify_to_qobuz Liked_Songs.csv --playlist-name "Spotify Liked Songs"
+# Dry-run test on first 10 tracks (no changes to Qobuz)
+./migrate Liked_Songs.csv -d -l 10
 
-# Playlist + Qobuz Favorites
-PYTHONPATH=src python3 -m spotify_to_qobuz Liked_Songs.csv --playlist-name "Spotify Liked Songs" --also-favorite
+# Full migration (playlist name auto-derived from CSV filename)
+./migrate Liked_Songs.csv
+
+# Custom playlist name + also add to Qobuz Favorites
+./migrate Liked_Songs.csv -n "Spotify Liked Songs" -f
 ```
 
 ---
@@ -63,16 +65,16 @@ PYTHONPATH=src python3 -m spotify_to_qobuz Liked_Songs.csv --playlist-name "Spot
 
 | Flag | Description |
 | --- | --- |
-| `--playlist-name NAME` | Name of the new Qobuz playlist (default: `"Spotify Liked Songs"`) |
+| `-n`, `--playlist-name NAME` | Name of the new Qobuz playlist (default: derived from CSV filename) |
 | `--playlist-id ID` | Append to an existing Qobuz playlist ID (skips duplicates) |
-| `--also-favorite` | Also add matched tracks to Qobuz Favorites |
-| `--public` | Make the created playlist public (default: private) |
-| `--reverse` | Reverse track order (oldest-first) |
-| `--dry-run` | Match tracks and write CSV reports without modifying Qobuz |
+| `-f`, `--also-favorite` | Also add matched tracks to Qobuz Favorites |
+| `-p`, `--public` | Make the created playlist public (default: private) |
+| `-r`, `--reverse` | Reverse track order (oldest-first) |
+| `-d`, `--dry-run` | Match tracks and write CSV reports without modifying Qobuz |
 | `--skip-review` | Exclude borderline `needs_review` fuzzy matches from the playlist |
 | `--min-score FLOAT` | Minimum fuzzy match score `0.0–1.0` (default: `0.78`) |
 | `--delay FLOAT` | Delay in seconds between Qobuz API requests (default: `0.25`) |
-| `--limit N` | Process only the first `N` tracks |
+| `-l`, `--limit N` | Process only the first `N` tracks |
 | `--no-cache` | Ignore `.s2q_cache.json` and re-search all tracks |
 
 ---

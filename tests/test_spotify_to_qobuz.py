@@ -269,6 +269,115 @@ class TestCLIFlow(unittest.TestCase):
             self.assertEqual(fake.added_batches, [(999001, [777])])
             self.assertTrue((report_dir / "migration_report.csv").is_file())
 
+    def test_derive_playlist_name_and_auto_default(self) -> None:
+        self.assertEqual(cli.derive_playlist_name("Liked_Songs.csv"), "Liked Songs")
+        self.assertEqual(
+            cli.derive_playlist_name("Instrumental_Studying_🎻_(softno_lyrics).csv"),
+            "Instrumental Studying 🎻 (softno lyrics)",
+        )
+        self.assertEqual(cli.derive_playlist_name("___  ___.csv"), "Spotify Playlist")
+
+        csv_text = (
+            "Track URI,Track Name,Artist Name(s),Album Name,Duration (ms),ISRC,Added At\n"
+            "spotify:track:1,Time,Pink Floyd,The Dark Side of the Moon,413000,GBAYE0601498,2024-01-01\n"
+        )
+        fake = FakeQobuzClient(
+            {
+                "Time Pink Floyd": [
+                    QobuzTrack(
+                        id=777,
+                        title="Time",
+                        artist="Pink Floyd",
+                        album="The Dark Side of the Moon",
+                        duration_sec=413,
+                        isrc="GBAYE0601498",
+                        streamable=True,
+                    )
+                ]
+            }
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            csv_path = Path(tmp) / "Chill_Vibes_2026.csv"
+            csv_path.write_text(csv_text, encoding="utf-8")
+            with patch.object(cli, "QobuzClient", return_value=fake):
+                rc = cli.main(
+                    [
+                        str(csv_path),
+                        "--token",
+                        "dummy-token",
+                        "--app-id",
+                        "123456789",
+                        "--cache",
+                        str(Path(tmp) / "cache.json"),
+                        "--report-dir",
+                        str(Path(tmp) / "reports"),
+                    ]
+                )
+            self.assertEqual(rc, 0)
+            self.assertEqual(fake.created_playlists[0]["name"], "Chill Vibes 2026")
+
+    def test_short_flags_parsing(self) -> None:
+        args = cli.build_parser().parse_args(
+            ["my.csv", "-n", "Custom Name", "-d", "-f", "-p", "-r", "-l", "5"]
+        )
+        self.assertEqual(args.csv_file, "my.csv")
+        self.assertEqual(args.playlist_name, "Custom Name")
+        self.assertTrue(args.dry_run)
+        self.assertTrue(args.also_favorite)
+        self.assertTrue(args.public)
+        self.assertTrue(args.reverse)
+        self.assertEqual(args.limit, 5)
+
+    def test_interactive_mode_selects_csv_and_runs_dry_run(self) -> None:
+        csv_text = (
+            "Track URI,Track Name,Artist Name(s),Album Name,Duration (ms),ISRC,Added At\n"
+            "spotify:track:1,Time,Pink Floyd,The Dark Side of the Moon,413000,GBAYE0601498,2024-01-01\n"
+        )
+        fake = FakeQobuzClient(
+            {
+                "Time Pink Floyd": [
+                    QobuzTrack(
+                        id=777,
+                        title="Time",
+                        artist="Pink Floyd",
+                        album="The Dark Side of the Moon",
+                        duration_sec=413,
+                        isrc="GBAYE0601498",
+                        streamable=True,
+                    )
+                ]
+            }
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            csv_path = Path(tmp) / "Focus_Music.csv"
+            csv_path.write_text(csv_text, encoding="utf-8")
+
+            # Inputs: default CSV [1], default playlist name, mode [2] dry-run
+            with (
+                patch.object(cli, "discover_csv_files", return_value=[csv_path]),
+                patch("builtins.input", side_effect=["", "", "2"]),
+                patch.object(cli, "QobuzClient", return_value=fake),
+            ):
+                rc = cli.main(
+                    [
+                        "--token",
+                        "dummy-token",
+                        "--app-id",
+                        "123456789",
+                        "--cache",
+                        str(Path(tmp) / "cache.json"),
+                        "--report-dir",
+                        str(Path(tmp) / "reports"),
+                    ]
+                )
+            self.assertEqual(rc, 0)
+            self.assertEqual(fake.created_playlists, [])
+
+    def test_interactive_mode_no_csv_returns_error(self) -> None:
+        with patch.object(cli, "discover_csv_files", return_value=[]):
+            rc = cli.main([])
+        self.assertEqual(rc, 1)
+
 
 if __name__ == "__main__":
     unittest.main()

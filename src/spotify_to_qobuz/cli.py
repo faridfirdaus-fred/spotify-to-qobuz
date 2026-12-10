@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import argparse
+import csv
 import os
+import re
 import sys
 from collections import Counter
 from pathlib import Path
@@ -43,26 +45,120 @@ def load_dotenv(path: str | Path = ".env") -> None:
             os.environ[key] = val
 
 
+def derive_playlist_name(csv_path: str | Path) -> str:
+    """Derive a clean Qobuz playlist name from an Exportify CSV filename."""
+    stem = Path(csv_path).stem
+    cleaned = re.sub(r"\s+", " ", stem.replace("_", " ")).strip()
+    return cleaned or "Spotify Playlist"
+
+
+def discover_csv_files(directory: str | Path = ".") -> list[Path]:
+    """Return *.csv files in directory sorted by modification time (newest first)."""
+    base = Path(directory)
+    files = [p for p in base.iterdir() if p.is_file() and p.suffix.lower() == ".csv"]
+    files.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+    return files
+
+
+def _count_csv_rows(path: Path) -> int | None:
+    try:
+        with path.open("r", encoding="utf-8-sig", newline="") as f:
+            reader = csv.reader(f)
+            next(reader, None)  # skip header
+            return sum(1 for row in reader if any(cell.strip() for cell in row))
+    except OSError:
+        return None
+
+
+def _prompt_interactive(args: argparse.Namespace, directory: str | Path = ".") -> int | None:
+    """Prompt the user to pick a CSV file and basic options when csv_file is omitted.
+
+    Returns None to continue execution, or an integer exit code to abort.
+    """
+    csv_files = discover_csv_files(directory)
+    if not csv_files:
+        print(
+            _c(
+                "31",
+                "Tidak ditemukan file .csv di folder ini.\n"
+                "Letakkan file CSV hasil export dari exportify.net di folder ini, "
+                "atau jalankan: ./migrate <path/ke/file.csv>",
+            ),
+            file=sys.stderr,
+        )
+        return 1
+
+    print(_c("1", "File CSV ditemukan:"))
+    for idx, path in enumerate(csv_files, start=1):
+        row_count = _count_csv_rows(path)
+        count_hint = f" ({row_count:,} lagu)" if row_count is not None else ""
+        print(f"  [{idx}] {path.name}{_c('90', count_hint)}")
+
+    try:
+        while True:
+            raw_choice = input(f"\nPilih file CSV [1]: ").strip()
+            if not raw_choice:
+                selected = csv_files[0]
+                break
+            if raw_choice.isdigit():
+                num = int(raw_choice)
+                if 1 <= num <= len(csv_files):
+                    selected = csv_files[num - 1]
+                    break
+            print(_c("33", f"Masukkan angka antara 1 sampai {len(csv_files)}."))
+
+        args.csv_file = str(selected)
+
+        if args.playlist_id is None and args.playlist_name is None:
+            default_name = derive_playlist_name(selected)
+            raw_name = input(f"Nama playlist Qobuz [{default_name}]: ").strip()
+            args.playlist_name = raw_name or default_name
+
+        if not args.dry_run:
+            while True:
+                raw_mode = input("Mode: [1] Migrasi langsung  [2] Dry-run saja [1]: ").strip()
+                if raw_mode in ("", "1"):
+                    break
+                if raw_mode == "2":
+                    args.dry_run = True
+                    break
+                print(_c("33", "Pilih 1 atau 2."))
+
+        if not args.dry_run and not args.also_favorite:
+            raw_fav = input("Tambahkan juga ke Qobuz Favorites? (y/N): ").strip().lower()
+            if raw_fav in {"y", "ya", "yes"}:
+                args.also_favorite = True
+    except (KeyboardInterrupt, EOFError):
+        print(_c("33", "\nDibatalkan."))
+        return 130
+
+    print()
+    return None
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
-        prog="spotify-to-qobuz",
+        prog="migrate",
         description=(
-            "Pindahkan Spotify Liked Songs (Exportify CSV) ke Qobuz Playlist "
+            "Pindahkan Spotify playlist / Liked Songs (Exportify CSV) ke Qobuz Playlist "
             "dengan ISRC exact match + Hi-Res preference + fuzzy fallback."
         ),
     )
     p.add_argument(
         "csv_file",
-        help="Path ke file CSV hasil export dari Exportify (mis. liked_songs.csv).",
+        nargs="?",
+        default=None,
+        help="Path ke file CSV hasil export dari Exportify. Kosongkan untuk memilih secara interaktif.",
     )
     p.add_argument(
+        "-n",
         "--playlist-name",
-        default="Spotify Liked Songs",
-        help='Nama playlist baru di Qobuz (default: "Spotify Liked Songs").',
+        default=None,
+        help="Nama playlist baru di Qobuz (default: otomatis dari nama file CSV).",
     )
     p.add_argument(
         "--playlist-description",
-        default="Migrated from Spotify Liked Songs via spotify-to-qobuz",
+        default=None,
         help="Deskripsi playlist baru di Qobuz.",
     )
     p.add_argument(
@@ -72,21 +168,25 @@ def build_parser() -> argparse.ArgumentParser:
         help="Tambahkan ke playlist Qobuz yang sudah ada (ID numerik) alih-alih membuat baru.",
     )
     p.add_argument(
+        "-p",
         "--public",
         action="store_true",
         help="Buat playlist Qobuz sebagai public (default: private).",
     )
     p.add_argument(
+        "-f",
         "--also-favorite",
         action="store_true",
         help="Selain masuk playlist, tambahkan juga ke Qobuz Favorites.",
     )
     p.add_argument(
+        "-r",
         "--reverse",
         action="store_true",
         help="Balik urutan lagu (oldest-first alih-alih urutan asli CSV).",
     )
     p.add_argument(
+        "-d",
         "--dry-run",
         action="store_true",
         help="Hanya cari & cocokkan lagu lalu buat laporan CSV tanpa membuat/mengubah playlist Qobuz.",
@@ -109,6 +209,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="Jeda antar request ke API Qobuz dalam detik (default: 0.25).",
     )
     p.add_argument(
+        "-l",
         "--limit",
         type=int,
         default=None,
@@ -159,6 +260,16 @@ def _print_progress(idx: int, total: int, track: SpotifyTrack, res: MatchResult,
 def main(argv: list[str] | None = None) -> int:
     load_dotenv()
     args = build_parser().parse_args(argv)
+
+    if args.csv_file is None:
+        abort_rc = _prompt_interactive(args)
+        if abort_rc is not None:
+            return abort_rc
+
+    if args.playlist_name is None:
+        args.playlist_name = derive_playlist_name(args.csv_file)
+    if args.playlist_description is None:
+        args.playlist_description = f"Migrated from {args.playlist_name} via spotify-to-qobuz"
 
     # 1. Load Exportify CSV
     try:

@@ -11,6 +11,7 @@ requires-python = ">=3.10"
 dependencies = []
 
 [project.scripts]
+migrate = "spotify_to_qobuz.cli:main"
 spotify-to-qobuz = "spotify_to_qobuz.cli:main"
 
 [tool.setuptools.packages.find]
